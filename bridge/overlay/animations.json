@@ -1,0 +1,18 @@
+{
+  "_help": "Klucz w 'gifts' = nazwa prezentu dokladnie jak na TikToku. Pola: media (plik z folderu media/ albo URL; png/gif/webp/mp4/webm), sound (plik audio), animation (bounce|spin|zoom|slide|shake|float), duration (ms), text (placeholdery {user} {gift} {count}), color, size (px).",
+  "default": {
+    "animation": "bounce",
+    "duration": 4000,
+    "text": "{user} wysyla {gift} x{count}",
+    "color": "#ffd54a",
+    "size": 220
+  },
+  "gifts": {
+    "Rose": { "animation": "float", "text": "{user} rzuca rozę!", "color": "#ff5c8a", "duration": 4500 },
+    "TikTok": { "animation": "spin", "text": "{user}: TIKTOK!", "color": "#25f4ee" },
+    "Galaxy": { "animation": "zoom", "text": "GALAKTYKA od {user}!", "color": "#b388ff", "size": 320, "duration": 6000 },
+    "Finger Heart": { "animation": "shake", "text": "{user} ❤ x{count}", "color": "#ff8a80" }
+  },
+  "follow": { "animation": "slide", "duration": 3500, "text": "{user} zaobserwował(a)!", "color": "#69f0ae" },
+  "share": { "animation": "slide", "duration": 3000, "text": "{user} udostępnił(a) live!", "color": "#80d8ff" }
+}

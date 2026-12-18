@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>TikTok Live Overlay</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font-family: "Segoe UI", Arial, sans-serif; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .card { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 12px; opacity: 0; }
+  .card img, .card video { max-width: 60vw; max-height: 60vh; object-fit: contain; filter: drop-shadow(0 6px 14px rgba(0,0,0,.6)); }
+  .label { font-size: 42px; font-weight: 800; text-align: center; color: #fff; -webkit-text-stroke: 2px rgba(0,0,0,.75);
+           paint-order: stroke fill; text-shadow: 0 4px 12px rgba(0,0,0,.6); max-width: 80vw; }
+  #hint { position: fixed; left: 8px; bottom: 8px; color: #fff; background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 6px; font-size: 12px; }
+  #hint.hidden { display: none; }
+
+  @keyframes bounce { 0%{transform:translateY(-120vh) scale(.6);opacity:0} 15%{opacity:1} 30%{transform:translateY(0) scale(1)} 42%{transform:translateY(-60px)} 54%{transform:translateY(0)} 64%{transform:translateY(-24px)} 74%{transform:translateY(0)} 90%{opacity:1} 100%{transform:translateY(0) scale(1);opacity:0} }
+  @keyframes spin   { 0%{transform:rotate(-720deg) scale(0);opacity:0} 25%{opacity:1;transform:rotate(0) scale(1.1)} 85%{opacity:1;transform:rotate(0) scale(1)} 100%{transform:rotate(180deg) scale(0);opacity:0} }
+  @keyframes zoom   { 0%{transform:scale(0);opacity:0} 20%{transform:scale(1.25);opacity:1} 30%{transform:scale(1)} 85%{transform:scale(1.05);opacity:1} 100%{transform:scale(2.2);opacity:0} }
+  @keyframes slide  { 0%{transform:translateX(-110vw);opacity:0} 15%{transform:translateX(0);opacity:1} 85%{transform:translateX(0);opacity:1} 100%{transform:translateX(110vw);opacity:0} }
+  @keyframes shake  { 0%{transform:scale(0);opacity:0} 15%{transform:scale(1);opacity:1} 20%,30%,40%,50%,60%{transform:translateX(-14px) rotate(-4deg)} 25%,35%,45%,55%,65%{transform:translateX(14px) rotate(4deg)} 75%{transform:none;opacity:1} 100%{transform:scale(.6);opacity:0} }
+  @keyframes float  { 0%{transform:translateY(60vh) scale(.5);opacity:0} 20%{opacity:1} 100%{transform:translateY(-60vh) scale(1.2);opacity:0} }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="hint">Nakładka: łączę z mostkiem…</div>
+<audio id="sfx"></audio>
+<script>
+(() => {
+  const stage = document.getElementById('stage');
+  const hint = document.getElementById('hint');
+  const sfx = document.getElementById('sfx');
+  const ANIMS = ['bounce', 'spin', 'zoom', 'slide', 'shake', 'float'];
+  let cfg = { default: {}, gifts: {} };
+  const queue = [];
+  let playing = false;
+
+  async function loadCfg() {
+    try { cfg = await (await fetch('animations.json', { cache: 'no-store' })).json(); }
+    catch (e) { console.warn('Brak animations.json', e); }
+  }
+
+  const fill = (tpl, ev) => String(tpl ?? '')
+    .replaceAll('{user}', ev.nickname || ev.user || '')
+    .replaceAll('{gift}', ev.gift || '')
+    .replaceAll('{count}', ev.count ?? 1);
+
+  const isVideo = (u) => /\.(mp4|webm)(\?|$)/i.test(u);
+  const mediaUrl = (m) => /^(https?:)?\/\//i.test(m) ? m : 'media/' + encodeURIComponent(m);
+
+  function play(item) {
+    return new Promise((resolve) => {
+      const duration = Math.max(1000, Number(item.duration) || 4000);
+      const card = document.createElement('div');
+      card.className = 'card';
+
+      const src = item.media ? mediaUrl(item.media) : (item.image || '');
+      if (src) {
+        const el = document.createElement(isVideo(src) ? 'video' : 'img');
+        if (el.tagName === 'VIDEO') { el.autoplay = true; el.muted = true; el.loop = true; el.playsInline = true; }
+        el.src = src;
+        el.style.width = (Number(item.size) || 220) + 'px';
+        el.onerror = () => el.remove();
+        card.appendChild(el);
+      }
+      if (item.text) {
+        const l = document.createElement('div');
+        l.className = 'label';
+        l.textContent = item.text;           // textContent: tekst od widzow nie wstrzyknie HTML
+        if (item.color) l.style.color = item.color;
+        card.appendChild(l);
+      }
+      const anim = ANIMS.includes(item.animation) ? item.animation : 'bounce';
+      card.style.animation = `${anim} ${duration}ms ease-out forwards`;
+      stage.appendChild(card);
+
+      if (item.sound) {
+        sfx.src = mediaUrl(item.sound);
+        sfx.currentTime = 0;
+        sfx.play().catch(() => {});
+      }
+      setTimeout(() => { card.remove(); resolve(); }, duration + 100);
+    });
+  }
+
+  async function pump() {
+    if (playing) return;
+    playing = true;
+    while (queue.length) await play(queue.shift());
+    playing = false;
+  }
+
+  function enqueue(ev) {
+    let base = null;
+    if (ev.type === 'gift') base = { ...(cfg.default || {}), ...(cfg.gifts?.[ev.gift] || {}) };
+    else if (ev.type === 'follow') base = { ...(cfg.default || {}), ...(cfg.follow || {}), image: '' };
+    else if (ev.type === 'share') base = { ...(cfg.default || {}), ...(cfg.share || {}), image: '' };
+    if (!base) return;
+    if (ev.type === 'gift') base.image = ev.image;        // domyslnie ikona prezentu z TikToka
+    base.text = fill(base.text, ev);
+    if (queue.length < 30) queue.push(base);             // limit kolejki
+    pump();
+  }
+
+  function connect() {
+    const ws = new WebSocket(`ws://${location.host}`);
+    ws.onopen = () => { hint.textContent = 'Nakładka połączona ✔ (ukryje się za 5 s)'; setTimeout(() => hint.classList.add('hidden'), 5000); };
+    ws.onmessage = (m) => { try { enqueue(JSON.parse(m.data)); } catch {} };
+    ws.onclose = () => { hint.classList.remove('hidden'); hint.textContent = 'Nakładka: rozłączona, próbuję ponownie…'; setTimeout(connect, 2000); };
+  }
+
+  // Test bez live'a: dodaj ?test do adresu, a klawisz T odpali przykladowy prezent.
+  if (location.search.includes('test')) {
+    addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() === 't') enqueue({ type: 'gift', gift: 'Rose', user: 'tester', nickname: 'Tester', count: 3, image: '' });
+    });
+  }
+
+  loadCfg().then(connect);
+})();
+</script>
+</body>
+</html>
