@@ -1,0 +1,107 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Wersja do wydania, np. 1.0.1 (puste = tylko build, bez Release)'
+        required: false
+        type: string
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      release: ${{ steps.ver.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Ustal wersje: tag vX.Y.Z -> X.Y.Z | reczne uruchomienie z polem -> to pole
+      # | zwykly push/PR -> wersja z gradle.properties + "+build.N"
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.release_version }}
+        run: |
+          base=$(grep -E '^version=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"; release=true
+          elif [[ -n "$INPUT_VERSION" ]]; then
+            version="${INPUT_VERSION#v}"; release=true
+          else
+            version="${base}+build.${GITHUB_RUN_NUMBER}"; release=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Wersja: $version (release=$release)"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build mod
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon -Pversion="${{ steps.ver.outputs.version }}"
+          rm -f build/libs/*-sources.jar
+          ls -l build/libs
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check bridge
+        working-directory: bridge
+        run: |
+          npm ci
+          node --check server.js
+
+      - name: Package bridge
+        run: zip -r tiktoklive-bridge.zip bridge -x "bridge/node_modules/*"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tiktoklive-mod
+          if-no-files-found: error
+          path: |
+            build/libs/*.jar
+            tiktoklive-bridge.zip
+
+  release:
+    needs: build
+    if: needs.build.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # potrzebne, zeby utworzyc Release i tag
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tiktoklive-mod
+          path: dist
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.build.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: TikTok Live ${{ needs.build.outputs.version }}
+          generate_release_notes: true
+          files: |
+            dist/build/libs/*.jar
+            dist/tiktoklive-bridge.zip
